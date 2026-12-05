@@ -131,45 +131,48 @@ def catalog():
 
 @app.post("/api/orders")
 def create_customer_order():
-    if not ENABLE_ORDER_SUBMISSION:
-        return jsonify(error="Order submission is disabled until Sandbox verification is complete"), 503
+    """Accept a customer order and receipt for manual review only.
+    Supplier submission remains separately disabled until sandbox verification.
+    """
     missing = require_config()
     if missing: return missing
     data = request.get_json(silent=True) or {}
-    required = ["customer_name", "customer_phone", "product_id", "product_name", "quantity", "player_id", "amount_lyd", "receipt_base64", "receipt_mime_type"]
-    if any(not data.get(k) for k in required):
+    required = ["customer_name", "customer_phone", "product_id", "product_name", "amount_lyd", "receipt_base64", "receipt_mime_type"]
+    if any(data.get(k) in (None, "") for k in required):
         return jsonify(error="Missing required order fields"), 400
     if data["receipt_mime_type"] not in ("image/jpeg", "image/png", "image/webp", "application/pdf"):
         return jsonify(error="Unsupported receipt type"), 415
     try:
-        quantity = int(data["quantity"])
+        quantity = int(data.get("quantity", 1))
         amount = Decimal(str(data["amount_lyd"]))
-        if quantity < 1 or amount <= 0: raise ValueError()
+        if quantity < 1 or quantity > 100 or amount <= 0: raise ValueError()
     except (ValueError, InvalidOperation):
         return jsonify(error="Invalid quantity or amount"), 400
-
+    target_payload = data.get("player_payload") or {}
+    if not isinstance(target_payload, dict):
+        return jsonify(error="Invalid product target data"), 400
     try:
-        raw = data["receipt_base64"]
         import base64
-        receipt = base64.b64decode(raw, validate=True)
-        if not receipt or len(receipt) > 5 * 1024 * 1024:
-            return jsonify(error="Receipt must be under 5 MB"), 413
+        receipt = base64.b64decode(data["receipt_base64"], validate=True)
+        if not receipt or len(receipt) > 4 * 1024 * 1024:
+            return jsonify(error="Receipt must be under 4 MB"), 413
         ext = {"image/jpeg":"jpg","image/png":"png","image/webp":"webp","application/pdf":"pdf"}[data["receipt_mime_type"]]
         order_id = str(uuid.uuid4())
         path = f"{order_id}/{uuid.uuid4().hex}.{ext}"
         sb.storage.from_(BUCKET).upload(path, receipt, {"content-type": data["receipt_mime_type"], "upsert": "false"})
+        player_id = next((str(v)[:100] for k, v in target_payload.items() if k.lower() in ("player_id", "game_id", "uid")), None)
         row = {
             "id": order_id, "customer_name": str(data["customer_name"])[:120],
             "customer_phone": str(data["customer_phone"])[:40], "product_name": str(data["product_name"])[:180],
             "variant_name": str(data.get("variant_name") or "")[:120], "quantity": quantity,
-            "player_id": str(data["player_id"])[:100], "amount_lyd": float(amount),
-            "payment_method": "bank_deposit", "receipt_path": path,
+            "player_id": player_id, "player_payload": target_payload,
+            "amount_lyd": amount, "payment_method": "bank_deposit", "receipt_path": path,
             "receipt_mime_type": data["receipt_mime_type"], "status": "pending_review",
             "supplier_name": "hexz", "supplier_catalog_item_id": str(data["product_id"]),
             "idempotency_key": uuid.uuid4().hex
         }
         inserted = sb.table("orders").insert(row).execute()
-        return jsonify(order=inserted.data[0]), 201
+        return jsonify(order=inserted.data[0], supplier_submission="disabled_pending_sandbox"), 201
     except Exception:
         app.logger.exception("customer order creation failed")
         return jsonify(error="Could not create order; contact store support"), 500
