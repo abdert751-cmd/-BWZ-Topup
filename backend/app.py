@@ -73,7 +73,7 @@ def catalog():
         items = []
         cursor = None
         for _ in range(100):
-            params = {"out_of_stock": "hide", "limit": 1000}
+            params = {"out_of_stock": "show", "limit": 1000}
             if cursor:
                 params["cursor"] = cursor
             page = hexz_request("GET", "/catalog?" + urlencode(params))
