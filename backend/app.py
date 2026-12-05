@@ -83,10 +83,29 @@ def catalog():
             for item in page_items:
                 raw_price = item.get("price")
                 try:
-                    item["price_lyd"] = format(Decimal(str(raw_price)) * Decimal("13"), "f")
+                    price_lyd = format(Decimal(str(raw_price)) * Decimal("13"), "f")
                 except (InvalidOperation, TypeError):
-                    item["price_lyd"] = None
-                items.append(item)
+                    price_lyd = None
+                # Return only fields used by the storefront; the raw Hexz
+                # catalog contains large schemas and metadata not needed here.
+                items.append({
+                    "product_id": item.get("product_id"),
+                    "sku": item.get("sku"),
+                    "name": item.get("name"),
+                    "family_id": item.get("family_id"),
+                    "family_name": item.get("family_name"),
+                    "region": item.get("region"),
+                    "type": item.get("type"),
+                    "section": item.get("section"),
+                    "price": raw_price,
+                    "price_lyd": price_lyd,
+                    "currency": item.get("currency"),
+                    "in_stock": item.get("in_stock"),
+                    "available_stock": item.get("available_stock"),
+                    "target_fields": item.get("target_fields") or [],
+                    "target_schema": item.get("target_schema") or [],
+                    "logo_url": item.get("logo_url"),
+                })
             pagination = page.get("pagination") or {}
             cursor = pagination.get("next_cursor")
             if not cursor:
