@@ -222,6 +222,32 @@ def admin_list_orders():
         app.logger.exception("admin order list failed")
         return jsonify(error="تعذر تحميل الطلبات"), 500
 
+@app.post("/api/admin/orders/<order_id>/verify-payment")
+def verify_payment(order_id):
+    """Mark a customer payment as manually verified; never submits to Hexz."""
+    if not admin_required():
+        return jsonify(error="Unauthorized"), 401
+    missing = require_config()
+    if missing: return missing
+    try:
+        result = sb.table("orders").select("id,status").eq("id", order_id).single().execute()
+        order = result.data
+        if order["status"] == "payment_verified":
+            return jsonify(order_id=order_id, status="payment_verified", message="Payment already verified"), 200
+        if order["status"] != "pending_review":
+            return jsonify(error="Order is not awaiting payment review"), 409
+        updated = (sb.table("orders")
+                   .update({"status": "payment_verified"})
+                   .eq("id", order_id)
+                   .eq("status", "pending_review")
+                   .execute())
+        if not updated.data:
+            return jsonify(error="Order status changed; refresh and review again"), 409
+        return jsonify(order_id=order_id, status="payment_verified"), 200
+    except Exception:
+        app.logger.exception("payment verification failed")
+        return jsonify(error="Could not verify payment"), 500
+
 @app.post("/api/admin/orders/<order_id>/approve")
 def approve_order(order_id):
     if not ENABLE_ORDER_SUBMISSION:
@@ -235,8 +261,8 @@ def approve_order(order_id):
         order = result.data
         if order["status"] in ("processing", "completed", "partially_completed", "failed", "refunded", "cancelled"):
             return jsonify(error="Order is already submitted or closed"), 409
-        if order["status"] not in ("pending_review", "approved"):
-            return jsonify(error="Order is not awaiting approval"), 409
+        if order["status"] != "payment_verified":
+            return jsonify(error="Payment must be verified before supplier submission"), 409
         if not order.get("supplier_catalog_item_id"):
             return jsonify(error="Missing supplier product mapping"), 409
         idem = order.get("idempotency_key") or str(uuid.uuid4())
