@@ -13,6 +13,7 @@ HEXZ_API_KEY = os.environ.get("HEXZ_API_KEY", "")
 HEXZ_BASE = "https://distribution.hexzrecargas.com/api/v1"
 ADMIN_TOKEN = os.environ.get("BWZ_ADMIN_TOKEN", "")
 BUCKET = "bwz-receipts"
+ENABLE_ORDER_SUBMISSION = os.environ.get("ENABLE_ORDER_SUBMISSION", "false").lower() == "true"
 
 sb = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY) if SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY else None
 
@@ -74,6 +75,8 @@ def catalog():
 
 @app.post("/api/orders")
 def create_customer_order():
+    if not ENABLE_ORDER_SUBMISSION:
+        return jsonify(error="Order submission is disabled until Sandbox verification is complete"), 503
     missing = require_config()
     if missing: return missing
     data = request.get_json(silent=True) or {}
@@ -117,6 +120,8 @@ def create_customer_order():
 
 @app.post("/api/admin/orders/<order_id>/approve")
 def approve_order(order_id):
+    if not ENABLE_ORDER_SUBMISSION:
+        return jsonify(error="Supplier submission is disabled until Sandbox verification is complete"), 503
     if not admin_required():
         return jsonify(error="Unauthorized"), 401
     missing = require_config()
