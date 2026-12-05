@@ -65,11 +65,36 @@ def store_products():
 
 @app.get("/api/catalog")
 def catalog():
+    """Full live Hexz catalog with LYD display prices; read-only, no orders."""
     if not HEXZ_API_KEY:
         return jsonify(error="Supplier API is not configured"), 503
     try:
-        return jsonify(hexz_request("GET", "/catalog?out_of_stock=hide"))
-    except Exception as exc:
+        from urllib.parse import urlencode
+        items = []
+        cursor = None
+        for _ in range(100):
+            params = {"out_of_stock": "hide", "limit": 1000}
+            if cursor:
+                params["cursor"] = cursor
+            page = hexz_request("GET", "/catalog?" + urlencode(params))
+            page_items = page.get("items", [])
+            if not isinstance(page_items, list):
+                raise RuntimeError("Invalid Hexz catalog response")
+            for item in page_items:
+                raw_price = item.get("price")
+                try:
+                    item["price_lyd"] = format(Decimal(str(raw_price)) * Decimal("13"), "f")
+                except (InvalidOperation, TypeError):
+                    item["price_lyd"] = None
+                items.append(item)
+            pagination = page.get("pagination") or {}
+            cursor = pagination.get("next_cursor")
+            if not cursor:
+                break
+        else:
+            raise RuntimeError("Hexz catalog pagination exceeded safety limit")
+        return jsonify(items=items, total=len(items), currency="USD", exchange_rate=13)
+    except Exception:
         app.logger.exception("catalog request failed")
         return jsonify(error="Could not load supplier catalog"), 502
 
