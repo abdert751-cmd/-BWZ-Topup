@@ -1,4 +1,4 @@
-import os, uuid, hashlib, json
+import os, uuid, hmac, time
 from decimal import Decimal, InvalidOperation
 from flask import Flask, request, jsonify
 import requests
@@ -17,7 +17,8 @@ def add_storefront_cors(response):
         response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
         response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, Idempotency-Key"
     return response
-app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
+# A 4 MB receipt grows to about 5.4 MB once base64-encoded.
+app.config["MAX_CONTENT_LENGTH"] = 6 * 1024 * 1024
 
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "")
 SUPABASE_SERVICE_ROLE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
@@ -45,12 +46,23 @@ def require_config():
     return None
 
 def admin_required():
-    return bool(ADMIN_TOKEN) and request.headers.get("Authorization", "") == f"Bearer {ADMIN_TOKEN}"
+    sent = request.headers.get("Authorization", "").encode("utf-8")
+    return bool(ADMIN_TOKEN) and hmac.compare_digest(sent, f"Bearer {ADMIN_TOKEN}".encode("utf-8"))
+
+class HexzError(RuntimeError):
+    """not_created=True only when the supplier definitely did not accept the request."""
+    def __init__(self, message, not_created=False):
+        super().__init__(message)
+        self.not_created = not_created
 
 def hexz_request(method, path, payload=None, idem=None):
     api_key = active_hexz_api_key()
     if not api_key:
-        raise RuntimeError(f"Hexz {HEXZ_MODE.upper()} API key is not configured")
+        raise HexzError(f"Hexz {HEXZ_MODE.upper()} API key is not configured", True)
+    if not api_key.isascii() or any(c.isspace() for c in api_key):
+        raise HexzError("Hexz API key is malformed (truncated copy?); paste the full key again", True)
+    if HEXZ_MODE == "test" and not api_key.startswith("hxd_test_"):
+        raise HexzError("HEXZ_TEST_API_KEY is not a sandbox key (hxd_test_)", True)
     headers = {"Authorization": f"Bearer {api_key}", "Accept": "application/json"}
     if payload is not None:
         headers["Content-Type"] = "application/json"
@@ -62,7 +74,8 @@ def hexz_request(method, path, payload=None, idem=None):
     except ValueError:
         data = {"error": {"code": "invalid_provider_response"}}
     if response.status_code >= 400:
-        raise RuntimeError(f"Hexz HTTP {response.status_code}: {data}")
+        raise HexzError(f"Hexz HTTP {response.status_code}: {data}",
+                        response.status_code in (400, 401, 402, 403, 404, 422))
     return data
 
 @app.get("/health")
@@ -86,55 +99,66 @@ def store_products():
         app.logger.exception("store products request failed")
         return jsonify(error="Could not load store products"), 502
 
+CATALOG_TTL = 300
+_catalog_cache = {"at": 0.0, "items": None}
+
+def load_catalog():
+    """Hexz catalog with LYD prices, cached briefly. Raises if it cannot be loaded."""
+    if _catalog_cache["items"] is not None and time.monotonic() - _catalog_cache["at"] < CATALOG_TTL:
+        return _catalog_cache["items"]
+    from urllib.parse import urlencode
+    items = []
+    cursor = None
+    for _ in range(100):
+        params = {"out_of_stock": "show", "limit": 1000}
+        if cursor:
+            params["cursor"] = cursor
+        page = hexz_request("GET", "/catalog?" + urlencode(params))
+        page_items = page.get("items", [])
+        if not isinstance(page_items, list):
+            raise RuntimeError("Invalid Hexz catalog response")
+        for item in page_items:
+            raw_price = item.get("price")
+            try:
+                price_lyd = format(Decimal(str(raw_price)) * Decimal("13"), "f")
+            except (InvalidOperation, TypeError):
+                price_lyd = None
+            # Return only fields used by the storefront; the raw Hexz
+            # catalog contains large schemas and metadata not needed here.
+            items.append({
+                "product_id": item.get("product_id"),
+                "sku": item.get("sku"),
+                "name": item.get("name"),
+                "family_id": item.get("family_id"),
+                "family_name": item.get("family_name"),
+                "region": item.get("region"),
+                "type": item.get("type"),
+                "section": item.get("section"),
+                "price": raw_price,
+                "price_lyd": price_lyd,
+                "currency": item.get("currency"),
+                "in_stock": item.get("in_stock"),
+                "available_stock": item.get("available_stock"),
+                "target_fields": item.get("target_fields") or [],
+                "target_schema": item.get("target_schema") or [],
+                "logo_url": item.get("logo_url"),
+            })
+        pagination = page.get("pagination") or {}
+        cursor = pagination.get("next_cursor")
+        if not cursor:
+            break
+    else:
+        raise RuntimeError("Hexz catalog pagination exceeded safety limit")
+    _catalog_cache.update(at=time.monotonic(), items=items)
+    return items
+
 @app.get("/api/catalog")
 def catalog():
     """Full live Hexz catalog with LYD display prices; read-only, no orders."""
     if not active_hexz_api_key():
         return jsonify(error="Supplier API is not configured"), 503
     try:
-        from urllib.parse import urlencode
-        items = []
-        cursor = None
-        for _ in range(100):
-            params = {"out_of_stock": "show", "limit": 1000}
-            if cursor:
-                params["cursor"] = cursor
-            page = hexz_request("GET", "/catalog?" + urlencode(params))
-            page_items = page.get("items", [])
-            if not isinstance(page_items, list):
-                raise RuntimeError("Invalid Hexz catalog response")
-            for item in page_items:
-                raw_price = item.get("price")
-                try:
-                    price_lyd = format(Decimal(str(raw_price)) * Decimal("13"), "f")
-                except (InvalidOperation, TypeError):
-                    price_lyd = None
-                # Return only fields used by the storefront; the raw Hexz
-                # catalog contains large schemas and metadata not needed here.
-                items.append({
-                    "product_id": item.get("product_id"),
-                    "sku": item.get("sku"),
-                    "name": item.get("name"),
-                    "family_id": item.get("family_id"),
-                    "family_name": item.get("family_name"),
-                    "region": item.get("region"),
-                    "type": item.get("type"),
-                    "section": item.get("section"),
-                    "price": raw_price,
-                    "price_lyd": price_lyd,
-                    "currency": item.get("currency"),
-                    "in_stock": item.get("in_stock"),
-                    "available_stock": item.get("available_stock"),
-                    "target_fields": item.get("target_fields") or [],
-                    "target_schema": item.get("target_schema") or [],
-                    "logo_url": item.get("logo_url"),
-                })
-            pagination = page.get("pagination") or {}
-            cursor = pagination.get("next_cursor")
-            if not cursor:
-                break
-        else:
-            raise RuntimeError("Hexz catalog pagination exceeded safety limit")
+        items = load_catalog()
         return jsonify(items=items, total=len(items), currency="USD", exchange_rate=13)
     except Exception:
         app.logger.exception("catalog request failed")
@@ -148,7 +172,7 @@ def create_customer_order():
     missing = require_config()
     if missing: return missing
     data = request.get_json(silent=True) or {}
-    required = ["customer_name", "customer_phone", "product_id", "product_name", "amount_lyd", "receipt_base64", "receipt_mime_type"]
+    required = ["customer_name", "customer_phone", "product_id", "amount_lyd", "receipt_base64", "receipt_mime_type"]
     if any(data.get(k) in (None, "") for k in required):
         return jsonify(error="Missing required order fields"), 400
     if data["receipt_mime_type"] not in ("image/jpeg", "image/png", "image/webp", "application/pdf"):
@@ -162,6 +186,21 @@ def create_customer_order():
     target_payload = data.get("player_payload") or {}
     if not isinstance(target_payload, dict):
         return jsonify(error="Invalid product target data"), 400
+    # Name and price come from the supplier catalog, never from the browser.
+    try:
+        product = next((p for p in load_catalog() if str(p["product_id"]) == str(data["product_id"])), None)
+    except Exception:
+        app.logger.exception("catalog unavailable during order")
+        return jsonify(error="الطلب غير متاح حالياً، لا تحوّل أي مبلغ وحاول لاحقاً"), 503
+    if not product or product.get("in_stock") is False or product.get("price_lyd") is None:
+        return jsonify(error="المنتج غير متاح حالياً"), 409
+    expected = Decimal(product["price_lyd"]) * quantity
+    if expected <= 0 or abs(amount - expected) > Decimal("0.01"):
+        return jsonify(error="سعر المنتج تغيّر، حدّث الصفحة. لو حوّلت المبلغ تواصل مع المتجر"), 409
+    amount = expected
+    for field in product.get("target_schema") or []:
+        if field.get("required") is not False and not str(target_payload.get(field.get("key"), "")).strip():
+            return jsonify(error="أكمل بيانات المنتج المطلوبة"), 400
     try:
         import base64
         receipt = base64.b64decode(data["receipt_base64"], validate=True)
@@ -174,7 +213,7 @@ def create_customer_order():
         player_id = next((str(v)[:100] for k, v in target_payload.items() if k.lower() in ("player_id", "game_id", "uid")), None)
         row = {
             "id": order_id, "customer_name": str(data["customer_name"])[:120],
-            "customer_phone": str(data["customer_phone"])[:40], "product_name": str(data["product_name"])[:180],
+            "customer_phone": str(data["customer_phone"])[:40], "product_name": str(product.get("name") or product.get("sku"))[:180],
             "variant_name": str(data.get("variant_name") or "")[:120], "quantity": quantity,
             "player_id": player_id, "player_payload": target_payload,
             "amount_lyd": str(amount), "payment_method": "bank_deposit", "receipt_path": path,
@@ -262,33 +301,45 @@ def verify_payment(order_id):
 @app.post("/api/admin/orders/<order_id>/approve")
 def approve_order(order_id):
     # Allow supplier submission only in explicit TEST mode during sandbox verification.
-    if not ENABLE_ORDER_SUBMISSION or HEXZ_MODE != "test" or not HEXZ_TEST_API_KEY:
-        return jsonify(error="Hexz Sandbox submission is not enabled or test key is missing"), 503
     if not admin_required():
         return jsonify(error="Unauthorized"), 401
+    if not ENABLE_ORDER_SUBMISSION or HEXZ_MODE != "test" or not HEXZ_TEST_API_KEY:
+        return jsonify(error="Hexz Sandbox submission is not enabled or test key is missing"), 503
     missing = require_config()
     if missing: return missing
     try:
-        result = sb.table("orders").select("*").eq("id", order_id).single().execute()
-        order = result.data
-        if order["status"] in ("processing", "completed", "partially_completed", "failed", "refunded", "cancelled"):
-            return jsonify(error="Order is already submitted or closed"), 409
+        order = sb.table("orders").select("*").eq("id", order_id).single().execute().data
         if order["status"] != "payment_verified":
-            return jsonify(error="Payment must be verified before supplier submission"), 409
+            return jsonify(error="Order is not ready for submission (already sent, closed, or unverified)"), 409
         if not order.get("supplier_catalog_item_id"):
             return jsonify(error="Missing supplier product mapping"), 409
+        target = dict(order.get("player_payload") or {})
+        if not target and order.get("player_id"):
+            target = {"player_id": str(order["player_id"])}
+        payload = {"items":[{"product_id":order["supplier_catalog_item_id"],"quantity":int(order["quantity"]),"target":target}]}
         idem = order.get("idempotency_key") or str(uuid.uuid4())
-        sb.table("orders").update({"status":"submitting", "idempotency_key":idem}).eq("id", order_id).eq("status", order["status"]).execute()
-        # Hexz API expects product_id and target (not catalog_item_id/target_payload).
-        payload = {"items":[{"product_id":order["supplier_catalog_item_id"],"quantity":int(order["quantity"]),"target":{"player_id":str(order["player_id"])}}]}
+        # Atomic claim: only the request that changes the status may call the supplier.
+        claimed = (sb.table("orders").update({"status":"submitting", "idempotency_key":idem})
+                   .eq("id", order_id).eq("status", "payment_verified").execute())
+        if not claimed.data:
+            return jsonify(error="Order status changed; refresh and review again"), 409
         try:
             provider = hexz_request("POST", "/orders", payload, idem)
+        except HexzError as exc:
+            app.logger.exception("supplier submission failed")
+            if exc.not_created:
+                sb.table("orders").update({"status":"payment_verified"}).eq("id", order_id).eq("status", "submitting").execute()
+                return jsonify(error=f"لم يُنشأ الطلب عند المورد: {exc}"), 502
+            return jsonify(error="نتيجة الإرسال غير مؤكدة. لا تعد الإرسال، راجع بوابة Hexz"), 502
         except Exception:
-            # Do not reset to pending: request may have reached Hexz. Reconcile using same idempotency key.
+            # The request may have reached Hexz: keep it in submitting.
             app.logger.exception("supplier submission uncertain; keep order in submitting")
-            return jsonify(error="Submission result uncertain; reconcile before retrying", idempotency_key=idem), 202
+            return jsonify(error="نتيجة الإرسال غير مؤكدة. لا تعد الإرسال، راجع بوابة Hexz"), 502
         supplier_order = provider.get("order", provider)
         supplier_id = supplier_order.get("id") or supplier_order.get("order_id")
+        if not supplier_id:
+            app.logger.error("supplier response without order id; keep order in submitting")
+            return jsonify(error="المورد لم يرجع رقم طلب. لا تعد الإرسال، راجع بوابة Hexz"), 502
         sb.table("orders").update({
             "status":"processing", "supplier_order_id":supplier_id,
             "supplier_reference":supplier_order.get("reference_code"),
@@ -299,6 +350,35 @@ def approve_order(order_id):
     except Exception:
         app.logger.exception("approval failed")
         return jsonify(error="Could not approve order"), 500
+
+# Only clearly final supplier states change the order; anything else is just recorded.
+FINAL_SUPPLIER_STATES = {"completed": "completed", "delivered": "completed",
+                         "partially_completed": "partially_completed",
+                         "partially_delivered": "partially_completed",
+                         "failed": "failed", "not_delivered": "failed"}
+
+@app.post("/api/admin/orders/<order_id>/refresh")
+def refresh_supplier_status(order_id):
+    """Read the supplier's status for a submitted order. Never creates or resends."""
+    if not admin_required():
+        return jsonify(error="Unauthorized"), 401
+    missing = require_config()
+    if missing: return missing
+    try:
+        from urllib.parse import quote
+        order = sb.table("orders").select("*").eq("id", order_id).single().execute().data
+        if order["status"] != "processing" or not order.get("supplier_order_id"):
+            return jsonify(error="No supplier order to check"), 409
+        provider = hexz_request("GET", "/orders/" + quote(str(order["supplier_order_id"]), safe=""))
+        state = str(provider.get("order", provider).get("status") or "")
+        if not state:
+            return jsonify(error="Supplier returned no status"), 502
+        status = FINAL_SUPPLIER_STATES.get(state.lower(), "processing")
+        sb.table("orders").update({"supplier_status": state, "status": status}).eq("id", order_id).eq("status", "processing").execute()
+        return jsonify(order_id=order_id, status=status, supplier_status=state), 200
+    except Exception:
+        app.logger.exception("supplier status check failed")
+        return jsonify(error="تعذر جلب حالة المورد"), 502
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))

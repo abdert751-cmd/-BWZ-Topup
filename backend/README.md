@@ -17,7 +17,9 @@ Keep the existing Static Site unchanged.
 Set these only in Render's Environment settings (never in GitHub or the browser):
 - `SUPABASE_URL`: the BWZ Supabase project URL
 - `SUPABASE_SERVICE_ROLE_KEY`: service-role key from the BWZ Supabase project
-- `HEXZ_API_KEY`: Hexz Sandbox key for testing
+- `HEXZ_MODE`: `test`
+- `HEXZ_TEST_API_KEY`: the full Hexz Sandbox key (`hxd_test_...`). Do not put it in `HEXZ_API_KEY`, which is read as a Live key.
+- `ENABLE_ORDER_SUBMISSION`: `false` until you are ready to test sandbox submission
 - `BWZ_ADMIN_TOKEN`: a long random admin token
 
 Do not use a Live Hexz key until Sandbox tests pass.
