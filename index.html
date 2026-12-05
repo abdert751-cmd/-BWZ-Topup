@@ -75,51 +75,46 @@ let category="الكل",current=null,selected=0;
 let cats=["الكل"];
 function save(){localStorage.bwzProducts=JSON.stringify(products)}
 function setCat(c){category=c;render()}
+function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 function render(){
- document.getElementById("tabs").innerHTML=cats.map(c=>`<button class="chip ${c===category?'active':''}" onclick="setCat('${c.replace(/'/g,"\\\\'")}')">${c}</button>`).join("");
- let q=document.getElementById("q").value.trim().toLowerCase();
- let arr=products.filter(p=>(category==="الكل"||p.cat===category)&&(!q||p.name.toLowerCase().includes(q)||p.cat.toLowerCase().includes(q)));
- document.getElementById("heading").textContent=category==="الكل"?"كتالوج Hexz بالكامل":category;
- document.getElementById("products").innerHTML=arr.map((p,i)=>`<article class="item"><div class="art">${p.logo?`<img src="${p.logo}" alt="" onerror="this.remove();this.parentElement.innerHTML='<span class=wordmark>HEXZ</span>'">`:`<span class="wordmark">${p.family}</span>`}</div><b>${p.name}</b><small>${p.region||"كل المناطق"} · ${p.section||p.type||"منتج Hexz"}</small><small>${p.in_stock?"متوفر":"غير متوفر حالياً"} · ${p.price_lyd? p.price_lyd+" د.ل":"السعر غير متاح"}</small><button onclick="choose('${p.id}')">تفاصيل المنتج</button></article>`).join("")||'<p>ما فيش نتائج مطابقة.</p>';
+ const tabs=document.getElementById("tabs"),heading=document.getElementById("heading"),grid=document.getElementById("products"),search=document.getElementById("q");
+ if(!tabs||!heading||!grid||!search)return;
+ tabs.innerHTML=cats.map(c=>`<button class="chip ${c===category?'active':''}" onclick="setCat('${esc(c)}')">${esc(c)}</button>`).join("");
+ const q=search.value.trim().toLowerCase();
+ const arr=products.filter(p=>(category==="الكل"||p.cat===category)&&(!q||String(p.name).toLowerCase().includes(q)||String(p.cat).toLowerCase().includes(q)));
+ heading.textContent=category==="الكل"?"كتالوج Hexz بالكامل":category;
+ grid.innerHTML=arr.map(p=>`<article class="item"><div class="art"><span class="wordmark">HEXZ</span></div><b>${esc(p.name)}</b><small>${esc(p.region||"كل المناطق")} · ${esc(p.section||p.type||p.family||"منتج Hexz")}</small><strong>${p.price_lyd!==null&&p.price_lyd!==""?esc(p.price_lyd)+" د.ل":"السعر غير متاح"}</strong><small>سعر المورد: ${esc(p.price||"—")} USD</small><button onclick="orderProduct('${esc(p.id)}')">اطلب عبر واتساب</button></article>`).join("")||'<p>ما فيش نتائج مطابقة.</p>';
 }
-function chooseByIndex(index){choose(products[index].id)}
-function choose(id){current=products.find(p=>String(p.id)===String(id));selected=0;let sheet=document.getElementById("sheet");let fields=(current.target_schema||[]).map(f=>f.label||f.key).join("، ")||((current.target_fields||[]).join("، "))||"لا توجد بيانات مطلوبة";sheet.innerHTML=`<div class="row"><h3>${current.name}</h3><button class="close" onclick="closeModal()">إغلاق</button></div><p class="muted">اللعبة/العائلة: ${current.family} · المنطقة: ${current.region||"غير محددة"}</p><p class="muted">القسم: ${current.section||current.type||"—"} · SKU: ${current.sku||"—"}</p><p class="muted">بيانات الشحن المطلوبة: ${fields}</p><div class="row"><span>سعر المورد بالدولار</span><b>${current.price||"—"} USD</b></div><div class="row"><span>سعر البيع (× 13)</span><b>${current.price_lyd||"—"} د.ل</b></div><div class="row"><span>التوفر</span><b>${current.in_stock?"متوفر":"غير متوفر حالياً"}</b></div><button class="primary" onclick="order()" ${current.in_stock?"":"disabled"}>اطلب عبر واتساب</button>`;document.getElementById("modal").style.display="flex"}
-function order(){let msg=`السلام عليكم، نبي نطلب من بووزنة:\nالمنتج: ${current.name}\nمعرّف Hexz: ${current.id}\nالمنطقة: ${current.region||"—"}\nالسعر: ${current.price_lyd||"يرجى تأكيد السعر"} د.ل\nالرجاء تأكيد بيانات الطلب.`;location.href="https://wa.me/218912922741?text="+encodeURIComponent(msg)}
+function choose(id){current=products.find(p=>String(p.id)===String(id));if(!current)return;selected=0;let sheet=document.getElementById("sheet");let fields=(current.target_schema||[]).map(f=>f.label||f.key).join("، ")||((current.target_fields||[]).join("، "))||"يتم التأكيد عبر واتساب";sheet.innerHTML=`<div class="row"><h3>${esc(current.name)}</h3><button class="close" onclick="closeModal()">إغلاق</button></div><p class="muted">العائلة: ${esc(current.family)} · المنطقة: ${esc(current.region||"غير محددة")}</p><p class="muted">بيانات الشحن المطلوبة: ${esc(fields)}</p><div class="row"><span>سعر المورد</span><b>${esc(current.price||"—")} USD</b></div><div class="row"><span>سعر البيع (× 13)</span><b>${esc(current.price_lyd||"—")} د.ل</b></div><p class="muted">يتم تأكيد توفر المنتج وبيانات الشحن عبر واتساب قبل الدفع.</p><button class="primary" onclick="orderProduct('${esc(current.id)}')">اطلب عبر واتساب</button>`;document.getElementById("modal").style.display="flex"}
+function orderProduct(id){const p=products.find(x=>String(x.id)===String(id));if(!p)return;const msg=`السلام عليكم، نبي نطلب من بووزنة:\nالمنتج: ${p.name}\nمعرّف Hexz: ${p.id}\nالمنطقة: ${p.region||"—"}\nسعر المورد: ${p.price||"—"} USD\nالسعر بالدينار (×13): ${p.price_lyd||"يرجى التأكيد"} د.ل\nالرجاء تأكيد التوفر وبيانات الطلب.`;location.href="https://wa.me/218912922741?text="+encodeURIComponent(msg)}
+function chooseByIndex(index){if(products[index])choose(products[index].id)}
 function closeModal(){document.getElementById("modal").style.display="none"}
-function openAdmin(){document.getElementById("sheet").innerHTML=`<div class="row"><h3>إدارة بووزنة</h3><button class="close" onclick="closeModal()">إغلاق</button></div><p class="muted">الأسعار والمنتجات تُقرأ مباشرة من كتالوج Hexz. لا تعدّلها يدوياً من هذه الواجهة.</p>`;document.getElementById("modal").style.display="flex"}
+function openAdmin(){document.getElementById("sheet").innerHTML=`<div class="row"><h3>إدارة بووزنة</h3><button class="close" onclick="closeModal()">إغلاق</button></div><p class="muted">الكتالوج والأسعار تُجلب مباشرة من Hexz. سعر البيع = سعر المورد بالدولار × 13. تأكيد التوفر والطلب عبر واتساب.</p>`;document.getElementById("modal").style.display="flex"}
 function login(){}
 function loadTiers(){}
 function fillTier(){}
 function updateTier(){}
 async function loadStoreProducts(){
+ const grid=document.getElementById("products");
  try{
+  grid.innerHTML='<p>جاري تحميل منتجات Hexz...</p>';
   const response=await fetch("https://bwz-hexz-api.onrender.com/api/catalog",{cache:"no-store"});
-  if(!response.ok) throw new Error("HTTP "+response.status);
+  if(!response.ok)throw new Error("HTTP "+response.status);
   const payload=await response.json();
-  if(!Array.isArray(payload.items)) throw new Error("صيغة كتالوج Hexz غير متوقعة");
-  products=payload.items.map(item=>({
-   id:item.product_id,
-   name:item.name||item.sku||"منتج Hexz",
-   family:item.family_name||item.family_id||"أخرى",
-   cat:item.family_name||item.family_id||"أخرى",
-   region:item.region||"",
-   section:item.section||"",
-   type:item.type||"",
-   sku:item.sku||"",
-   price:item.price||"",
-   price_lyd:item.price_lyd||"",
-   in_stock:item.in_stock===true,
-   available_stock:item.available_stock,
-   target_fields:item.target_fields||[],
-   target_schema:item.target_schema||[],
-   logo:item.logo_url||"",
-   tiers:[{name:item.name||"منتج Hexz",price:item.price_lyd||"",qty:"",enabled:item.in_stock===true}]
-  }));
+  if(!payload||!Array.isArray(payload.items))throw new Error("صيغة كتالوج Hexz غير متوقعة");
+  products=payload.items.map(item=>{
+   const price=String(item.price??"");
+   const calculated=item.price_lyd!==undefined&&item.price_lyd!==null?String(item.price_lyd):(Number(price)*13).toFixed(4);
+   const family=String(item.family_name||item.family_id||"أخرى");
+   return {id:item.product_id??item.sku??item.name,name:String(item.name||item.sku||"منتج Hexz"),family,cat:family,region:item.region||"",section:item.section||"",type:item.type||"",sku:item.sku||"",price,price_lyd:calculated,in_stock:item.in_stock,available_stock:item.available_stock,target_fields:Array.isArray(item.target_fields)?item.target_fields:[],target_schema:Array.isArray(item.target_schema)?item.target_schema:[]};
+  });
   cats=["الكل",...new Set(products.map(p=>p.cat))];
-  if(!cats.includes(category)) category="الكل";
-  window.visibleHexzProducts=products;
+  if(!cats.includes(category))category="الكل";
   render();
- }catch(error){console.error("تعذر تحميل كتالوج Hexz:",error);document.getElementById("products").innerHTML='<p>تعذر تحميل كتالوج Hexz حالياً. حاول تحديث الصفحة.</p>'}
+ }catch(error){
+  console.error("تعذر تحميل كتالوج Hexz:",error);
+  grid.innerHTML='<p>تعذر تحميل كتالوج Hexz. حدّث الصفحة بعد قليل.</p>';
+ }
 }
 render();
 loadStoreProducts();
