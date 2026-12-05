@@ -261,8 +261,9 @@ def verify_payment(order_id):
 
 @app.post("/api/admin/orders/<order_id>/approve")
 def approve_order(order_id):
-    if not ENABLE_ORDER_SUBMISSION:
-        return jsonify(error="Supplier submission is disabled until Sandbox verification is complete"), 503
+    # Allow supplier submission only in explicit TEST mode during sandbox verification.
+    if not ENABLE_ORDER_SUBMISSION or HEXZ_MODE != "test" or not HEXZ_TEST_API_KEY:
+        return jsonify(error="Hexz Sandbox submission is not enabled or test key is missing"), 503
     if not admin_required():
         return jsonify(error="Unauthorized"), 401
     missing = require_config()
