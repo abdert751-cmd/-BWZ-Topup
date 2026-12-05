@@ -1,0 +1,139 @@
+import os, uuid, hashlib, json
+from decimal import Decimal, InvalidOperation
+from flask import Flask, request, jsonify
+import requests
+from supabase import create_client
+
+app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
+
+SUPABASE_URL = os.environ.get("SUPABASE_URL", "")
+SUPABASE_SERVICE_ROLE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
+HEXZ_API_KEY = os.environ.get("HEXZ_API_KEY", "")
+HEXZ_BASE = "https://distribution.hexzrecargas.com/api/v1"
+ADMIN_TOKEN = os.environ.get("BWZ_ADMIN_TOKEN", "")
+BUCKET = "bwz-receipts"
+
+sb = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY) if SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY else None
+
+def require_config():
+    if not sb:
+        return jsonify(error="Server database is not configured"), 503
+    return None
+
+def admin_required():
+    return bool(ADMIN_TOKEN) and request.headers.get("Authorization", "") == f"Bearer {ADMIN_TOKEN}"
+
+def hexz_request(method, path, payload=None, idem=None):
+    if not HEXZ_API_KEY:
+        raise RuntimeError("HEXZ_API_KEY is not configured")
+    headers = {"Authorization": f"Bearer {HEXZ_API_KEY}", "Accept": "application/json"}
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+    if idem:
+        headers["Idempotency-Key"] = idem
+    response = requests.request(method, HEXZ_BASE + path, headers=headers, json=payload, timeout=30)
+    try:
+        data = response.json()
+    except ValueError:
+        data = {"error": {"code": "invalid_provider_response"}}
+    if response.status_code >= 400:
+        raise RuntimeError(f"Hexz HTTP {response.status_code}: {data}")
+    return data
+
+@app.get("/health")
+def health():
+    return jsonify(status="ok", service="bwz-hexz-backend")
+
+@app.get("/api/catalog")
+def catalog():
+    if not HEXZ_API_KEY:
+        return jsonify(error="Supplier API is not configured"), 503
+    try:
+        return jsonify(hexz_request("GET", "/catalog?out_of_stock=hide"))
+    except Exception as exc:
+        app.logger.exception("catalog request failed")
+        return jsonify(error="Could not load supplier catalog"), 502
+
+@app.post("/api/orders")
+def create_customer_order():
+    missing = require_config()
+    if missing: return missing
+    data = request.get_json(silent=True) or {}
+    required = ["customer_name", "customer_phone", "product_id", "product_name", "quantity", "player_id", "amount_lyd", "receipt_base64", "receipt_mime_type"]
+    if any(not data.get(k) for k in required):
+        return jsonify(error="Missing required order fields"), 400
+    if data["receipt_mime_type"] not in ("image/jpeg", "image/png", "image/webp", "application/pdf"):
+        return jsonify(error="Unsupported receipt type"), 415
+    try:
+        quantity = int(data["quantity"])
+        amount = Decimal(str(data["amount_lyd"]))
+        if quantity < 1 or amount <= 0: raise ValueError()
+    except (ValueError, InvalidOperation):
+        return jsonify(error="Invalid quantity or amount"), 400
+
+    try:
+        raw = data["receipt_base64"]
+        import base64
+        receipt = base64.b64decode(raw, validate=True)
+        if not receipt or len(receipt) > 5 * 1024 * 1024:
+            return jsonify(error="Receipt must be under 5 MB"), 413
+        ext = {"image/jpeg":"jpg","image/png":"png","image/webp":"webp","application/pdf":"pdf"}[data["receipt_mime_type"]]
+        order_id = str(uuid.uuid4())
+        path = f"{order_id}/{uuid.uuid4().hex}.{ext}"
+        sb.storage.from_(BUCKET).upload(path, receipt, {"content-type": data["receipt_mime_type"], "upsert": "false"})
+        row = {
+            "id": order_id, "customer_name": str(data["customer_name"])[:120],
+            "customer_phone": str(data["customer_phone"])[:40], "product_name": str(data["product_name"])[:180],
+            "variant_name": str(data.get("variant_name") or "")[:120], "quantity": quantity,
+            "player_id": str(data["player_id"])[:100], "amount_lyd": float(amount),
+            "payment_method": "bank_deposit", "receipt_path": path,
+            "receipt_mime_type": data["receipt_mime_type"], "status": "pending_review",
+            "supplier_name": "hexz", "supplier_catalog_item_id": str(data["product_id"]),
+            "idempotency_key": uuid.uuid4().hex
+        }
+        inserted = sb.table("orders").insert(row).execute()
+        return jsonify(order=inserted.data[0]), 201
+    except Exception:
+        app.logger.exception("customer order creation failed")
+        return jsonify(error="Could not create order; contact store support"), 500
+
+@app.post("/api/admin/orders/<order_id>/approve")
+def approve_order(order_id):
+    if not admin_required():
+        return jsonify(error="Unauthorized"), 401
+    missing = require_config()
+    if missing: return missing
+    try:
+        result = sb.table("orders").select("*").eq("id", order_id).single().execute()
+        order = result.data
+        if order["status"] in ("processing", "completed", "partially_completed", "failed", "refunded", "cancelled"):
+            return jsonify(error="Order is already submitted or closed"), 409
+        if order["status"] not in ("pending_review", "approved"):
+            return jsonify(error="Order is not awaiting approval"), 409
+        if not order.get("supplier_catalog_item_id"):
+            return jsonify(error="Missing supplier product mapping"), 409
+        idem = order.get("idempotency_key") or str(uuid.uuid4())
+        sb.table("orders").update({"status":"submitting", "idempotency_key":idem}).eq("id", order_id).eq("status", order["status"]).execute()
+        payload = {"items":[{"catalog_item_id":order["supplier_catalog_item_id"],"quantity":int(order["quantity"]),"target_payload":{"player_id":str(order["player_id"])}}],"note":f"BWZ order {order.get('order_number') or order_id}"}
+        try:
+            provider = hexz_request("POST", "/orders", payload, idem)
+        except Exception:
+            # Do not reset to pending: request may have reached Hexz. Reconcile using same idempotency key.
+            app.logger.exception("supplier submission uncertain; keep order in submitting")
+            return jsonify(error="Submission result uncertain; reconcile before retrying", idempotency_key=idem), 202
+        supplier_order = provider.get("order", provider)
+        supplier_id = supplier_order.get("id") or supplier_order.get("order_id")
+        sb.table("orders").update({
+            "status":"processing", "supplier_order_id":supplier_id,
+            "supplier_reference":supplier_order.get("reference_code"),
+            "supplier_status":supplier_order.get("status","confirmed"),
+            "submitted_to_supplier_at":"now()"
+        }).eq("id", order_id).execute()
+        return jsonify(order_id=order_id, supplier=supplier_order), 200
+    except Exception:
+        app.logger.exception("approval failed")
+        return jsonify(error="Could not approve order"), 500
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))
