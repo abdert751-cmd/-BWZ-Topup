@@ -80,8 +80,16 @@ function render(){
  const tabs=document.getElementById("tabs"),heading=document.getElementById("heading"),grid=document.getElementById("products"),search=document.getElementById("q");
  if(!tabs||!heading||!grid||!search)return;
  tabs.innerHTML=cats.map(c=>`<button class="chip ${c===category?'active':''}" onclick="setCat('${esc(c)}')">${esc(c)}</button>`).join("");
- const q=search.value.trim().toLowerCase();
- const arr=products.filter(p=>(category==="الكل"||p.cat===category)&&(!q||String(p.name).toLowerCase().includes(q)||String(p.cat).toLowerCase().includes(q)));
+ const rawQ=search.value.trim().toLowerCase();
+ const q=rawQ.replace(/[أإآ]/g,"ا").replace(/[ىي]/g,"ي");
+ const aliases=/^(ببجي|بابجي|ببجي موبايل|بابجي موبايل)$/.test(q)?["pubg","pubg mobile","ببجي","بابجي"]:q==="فري فاير"?["free fire","freefire"]:q==="ايتونز"||q==="ايتون"?["itunes","apple"]:q==="جوجل بلاي"?["google play","googleplay"]:[q];
+ const norm=v=>String(v||"").toLowerCase().replace(/[أإآ]/g,"ا").replace(/[ىي]/g,"ي");
+ const arr=products.filter(p=>{
+  if(category!=="الكل"&&p.cat!==category)return false;
+  if(!q)return true;
+  const hay=[p.name,p.cat,p.family,p.sku,p.section,p.type].map(norm).join(" ");
+  return aliases.some(term=>hay.includes(norm(term)));
+ });
  heading.textContent=category==="الكل"?"كتالوج Hexz بالكامل":category;
  grid.innerHTML=arr.map(p=>`<article class="item"><div class="art"><span class="wordmark">HEXZ</span></div><b>${esc(p.name)}</b><small>${esc(p.region||"كل المناطق")} · ${esc(p.section||p.type||p.family||"منتج Hexz")}</small><strong>${p.price_lyd!==null&&p.price_lyd!==""?esc(p.price_lyd)+" د.ل":"السعر غير متاح"}</strong><small>سعر المورد: ${esc(p.price||"—")} USD</small><small>${p.in_stock===false?"غير متوفر حالياً":"متاح حسب مخزون المورد"}</small><button onclick="choose('${esc(p.id)}')" ${p.in_stock===false?'disabled':''}>اختيار المنتج</button></article>`).join("")||'<p>ما فيش نتائج مطابقة.</p>';
 }
