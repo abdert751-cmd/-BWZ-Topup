@@ -83,10 +83,46 @@ function render(){
  const q=search.value.trim().toLowerCase();
  const arr=products.filter(p=>(category==="الكل"||p.cat===category)&&(!q||String(p.name).toLowerCase().includes(q)||String(p.cat).toLowerCase().includes(q)));
  heading.textContent=category==="الكل"?"كتالوج Hexz بالكامل":category;
- grid.innerHTML=arr.map(p=>`<article class="item"><div class="art"><span class="wordmark">HEXZ</span></div><b>${esc(p.name)}</b><small>${esc(p.region||"كل المناطق")} · ${esc(p.section||p.type||p.family||"منتج Hexz")}</small><strong>${p.price_lyd!==null&&p.price_lyd!==""?esc(p.price_lyd)+" د.ل":"السعر غير متاح"}</strong><small>سعر المورد: ${esc(p.price||"—")} USD</small><button onclick="orderProduct('${esc(p.id)}')">اطلب عبر واتساب</button></article>`).join("")||'<p>ما فيش نتائج مطابقة.</p>';
+ grid.innerHTML=arr.map(p=>`<article class="item"><div class="art"><span class="wordmark">HEXZ</span></div><b>${esc(p.name)}</b><small>${esc(p.region||"كل المناطق")} · ${esc(p.section||p.type||p.family||"منتج Hexz")}</small><strong>${p.price_lyd!==null&&p.price_lyd!==""?esc(p.price_lyd)+" د.ل":"السعر غير متاح"}</strong><small>سعر المورد: ${esc(p.price||"—")} USD</small><small>${p.in_stock===false?"غير متوفر حالياً":"متاح حسب مخزون المورد"}</small><button onclick="choose('${esc(p.id)}')" ${p.in_stock===false?'disabled':''}>اختيار المنتج</button></article>`).join("")||'<p>ما فيش نتائج مطابقة.</p>';
 }
-function choose(id){current=products.find(p=>String(p.id)===String(id));if(!current)return;selected=0;let sheet=document.getElementById("sheet");let fields=(current.target_schema||[]).map(f=>f.label||f.key).join("، ")||((current.target_fields||[]).join("، "))||"يتم التأكيد عبر واتساب";sheet.innerHTML=`<div class="row"><h3>${esc(current.name)}</h3><button class="close" onclick="closeModal()">إغلاق</button></div><p class="muted">العائلة: ${esc(current.family)} · المنطقة: ${esc(current.region||"غير محددة")}</p><p class="muted">بيانات الشحن المطلوبة: ${esc(fields)}</p><div class="row"><span>سعر المورد</span><b>${esc(current.price||"—")} USD</b></div><div class="row"><span>سعر البيع (× 13)</span><b>${esc(current.price_lyd||"—")} د.ل</b></div><p class="muted">يتم تأكيد توفر المنتج وبيانات الشحن عبر واتساب قبل الدفع.</p><button class="primary" onclick="orderProduct('${esc(current.id)}')">اطلب عبر واتساب</button>`;document.getElementById("modal").style.display="flex"}
-function orderProduct(id){const p=products.find(x=>String(x.id)===String(id));if(!p)return;const msg=`السلام عليكم، نبي نطلب من بووزنة:\nالمنتج: ${p.name}\nمعرّف Hexz: ${p.id}\nالمنطقة: ${p.region||"—"}\nسعر المورد: ${p.price||"—"} USD\nالسعر بالدينار (×13): ${p.price_lyd||"يرجى التأكيد"} د.ل\nالرجاء تأكيد التوفر وبيانات الطلب.`;location.href="https://wa.me/218912922741?text="+encodeURIComponent(msg)}
+function choose(id){
+ current=products.find(p=>String(p.id)===String(id));if(!current)return;
+ const sheet=document.getElementById("sheet");
+ const schema=Array.isArray(current.target_schema)?current.target_schema:[];
+ const fields=schema.map((f,i)=>{
+  const key=String(f.key||"field_"+i),label=String(f.label||f.key||"بيانات المنتج");
+  const req=f.required!==false;
+  const attrs=`data-target-key="${esc(key)}" ${req?'required':''} `;
+  if(f.type==="select"||Array.isArray(f.options)){
+   const opts=(f.options||[]).map(o=>typeof o==="object"?{value:o.value??o.code??o.label,label:o.label??o.name??o.value??o.code}:{value:o,label:o}).map(o=>`<option value="${esc(o.value)}">${esc(o.label)}</option>`).join("");
+   return `<label class="field-label">${esc(label)}${req?' *':''}<select ${attrs}><option value="">اختر ${esc(label)}</option>${opts}</select></label>`;
+  }
+  const typ=f.type==="number"?"number":"text";
+  const pattern=f.format==="digits"?'inputmode="numeric" pattern="[0-9]*"':"";
+  return `<label class="field-label">${esc(label)}${req?' *':''}<input ${attrs} type="${typ}" ${pattern} minlength="${Number(f.min_length)||0}" maxlength="${Number(f.max_length)||200}" placeholder="${esc(f.placeholder||label)}"></label>`;
+ }).join("");
+ const noTarget=schema.length===0&&(current.target_fields||[]).length===0;
+ sheet.innerHTML=`<div class="row"><h3>${esc(current.name)}</h3><button class="close" onclick="closeModal()">إغلاق</button></div>
+ <p class="muted">${esc(current.family)} · المنطقة: ${esc(current.region||"حسب المنتج")} · القسم: ${esc(current.section||current.type||"—")}</p>
+ <div class="row"><span>السعر بالدينار</span><b>${esc(current.price_lyd||"—")} د.ل</b></div>
+ <p class="muted">${noTarget?"هذا المنتج لا يحتاج بيانات لاعب.":schema.length?"أدخل البيانات المطلوبة لهذا المنتج فقط.":"يتطلب هذا المنتج بيانات إضافية يحددها المورد؛ راجع الإدارة قبل إتمام الطلب."}</p>
+ ${fields}
+ <label class="field-label">اسم الزبون *<input id="bwzCustomerName" required maxlength="120" placeholder="اسمك"></label>
+ <label class="field-label">رقم الهاتف *<input id="bwzCustomerPhone" required inputmode="tel" maxlength="40" placeholder="رقم الهاتف"></label>
+ <div class="payment-note"><b>الدفع والتحويل</b><p>ستظهر بيانات حساب المتجر وطريقة رفع قسيمة التحويل في خطوة الدفع بعد تجهيز بيانات الدفع.</p></div>
+ <button class="primary" onclick="startCustomerOrder()">متابعة الطلب</button>`;
+ document.getElementById("modal").style.display="flex";
+}
+function orderProduct(id){choose(id)}
+function startCustomerOrder(){
+ if(!current)return;
+ const fields=[...document.querySelectorAll("#sheet [data-target-key]")];
+ for(const el of fields){if(!el.checkValidity()){el.reportValidity();return}}
+ const name=document.getElementById("bwzCustomerName"),phone=document.getElementById("bwzCustomerPhone");
+ if(!name.value.trim()||!phone.value.trim()){alert("اكتب اسمك ورقم هاتفك أولاً");return}
+ const target={};fields.forEach(el=>target[el.dataset.targetKey]=el.value.trim());
+ alert("تم تجهيز بيانات المنتج. إتمام الدفع ورفع القسيمة سيُفعّل بعد ربط خطوة الدفع ومراجعة الطلبات.");
+}
 function chooseByIndex(index){if(products[index])choose(products[index].id)}
 function closeModal(){document.getElementById("modal").style.display="none"}
 function openAdmin(){document.getElementById("sheet").innerHTML=`<div class="row"><h3>إدارة بووزنة</h3><button class="close" onclick="closeModal()">إغلاق</button></div><p class="muted">الكتالوج والأسعار تُجلب مباشرة من Hexz. سعر البيع = سعر المورد بالدولار × 13. تأكيد التوفر والطلب عبر واتساب.</p>`;document.getElementById("modal").style.display="flex"}
