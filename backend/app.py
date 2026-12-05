@@ -89,7 +89,7 @@ def store_products():
 @app.get("/api/catalog")
 def catalog():
     """Full live Hexz catalog with LYD display prices; read-only, no orders."""
-    if not HEXZ_API_KEY:
+    if not active_hexz_api_key():
         return jsonify(error="Supplier API is not configured"), 503
     try:
         from urllib.parse import urlencode
