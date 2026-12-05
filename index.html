@@ -37,7 +37,7 @@ main{max-width:760px;margin:auto;padding:16px}
 <div class="section-head"><h3 id="heading">الأكثر طلباً</h3><span>اختر المنتج ثم الفئة</span></div>
 <div class="grid" id="products"></div>
 </main>
-<nav class="bottom"><button onclick="setCat('الكل')"><b>⌂</b>الرئيسية</button><button onclick="setCat('الألعاب')"><b>🎮</b>الألعاب</button><button onclick="setCat('البطاقات')"><b>▣</b>البطاقات</button><button onclick="openAdmin()"><b>⚙</b>الإدارة</button></nav>
+<nav class="bottom"><button onclick="setCat('الكل')"><b>⌂</b>الرئيسية</button><button onclick="setCat('الألعاب')"><b>🎮</b>الألعاب</button><button onclick="setCat('البطاقات')"><b>▣</b>البطاقات</button><button onclick="openMyOrders()"><b>▤</b>طلباتي</button><button onclick="openAdmin()"><b>⚙</b>الإدارة</button></nav>
 <div class="modal" id="modal" onclick="if(event.target===this)closeModal()"><div class="sheet" id="sheet"></div></div>
 <script>
 const seed=[
@@ -175,7 +175,21 @@ async function submitCustomerOrder(){
 }
 function chooseByIndex(index){if(products[index])choose(products[index].id)}
 function closeModal(){document.getElementById("modal").style.display="none"}
-function openAdmin(){document.getElementById("sheet").innerHTML=`<div class="row"><h3>إدارة بووزنة</h3><button class="close" onclick="closeModal()">إغلاق</button></div><p class="muted">الكتالوج والأسعار تُجلب مباشرة من Hexz. سعر البيع = سعر المورد بالدولار × 13. تأكيد التوفر والطلب عبر واتساب.</p>`;document.getElementById("modal").style.display="flex"}
+function openMyOrders(orderNo="",phoneNo=""){
+ document.getElementById("sheet").innerHTML=`<h3>طلباتي</h3><p class="muted">اكتب رقم الطلب ورقم الهاتف المستخدم عند الشراء.</p><label>رقم الطلب<input id="lookupOrderNumber" value="${esc(orderNo)}"></label><label>رقم الهاتف<input id="lookupPhone" value="${esc(phoneNo)}"></label><button class="primary" onclick="lookupMyOrder()">عرض الطلب</button><div id="myOrderResult"></div>`;
+ document.getElementById("modal").style.display="flex";
+}
+async function lookupMyOrder(){
+ const no=document.getElementById("lookupOrderNumber").value.trim(), phone=document.getElementById("lookupPhone").value.trim(), out=document.getElementById("myOrderResult");
+ if(!no||!phone){out.textContent="اكتب رقم الطلب ورقم الهاتف";return}
+ out.textContent="جاري البحث...";
+ try{const r=await fetch("https://bwz-hexz-api.onrender.com/api/orders/lookup?"+new URLSearchParams({order_number:no,phone}));const d=await r.json();if(!r.ok)throw new Error(d.error||"تعذر العثور على الطلب");const o=d.order;const states={pending_review:"بانتظار مراجعة القسيمة",payment_verified:"تم تأكيد الدفع",processing:"جاري التنفيذ",completed:"تم التسليم",failed:"تعذر التنفيذ",cancelled:"ملغي"};out.innerHTML=`<h3>${esc(o.product_name)}</h3><p>رقم الطلب: ${esc(o.order_number)}</p><p>المبلغ: ${esc(o.amount_lyd)} د.ل</p><p>الحالة: ${esc(states[o.status]||o.status)}</p><p>${esc(o.created_at||"")}</p>`;}catch(e){out.textContent=e.message}
+}
+async function loadAdminOrders(){
+ const token=document.getElementById("bwzAdminToken").value.trim(),out=document.getElementById("adminOrdersResult");if(!token){out.textContent="أدخل رمز الإدارة";return}out.textContent="جاري التحميل...";
+ try{const r=await fetch("https://bwz-hexz-api.onrender.com/api/admin/orders",{headers:{Authorization:"Bearer "+token}});const d=await r.json();if(!r.ok)throw new Error(d.error||"تعذر التحميل");out.innerHTML=d.orders.map(o=>`<article style="padding:12px;border:1px solid #34536a;margin:10px 0;border-radius:12px"><b>${esc(o.order_number||o.id)}</b><p>${esc(o.product_name||"")} — ${esc(o.amount_lyd||"")} د.ل</p><p>${esc(o.customer_name||"")} · ${esc(o.customer_phone||"")}</p><p>${esc(o.status||"")}</p>${o.receipt_url?`<a target="_blank" rel="noopener" href="${esc(o.receipt_url)}">فتح قسيمة التحويل</a>`:"القسيمة غير متاحة"}</article>`).join("")||"لا توجد طلبات";}catch(e){out.textContent=e.message}
+}
+function openAdmin(){document.getElementById("sheet").innerHTML=`<h3>إدارة بووزنة</h3><p class="muted">مراجعة الطلبات وقسائم التحويل.</p><label>رمز الإدارة<input id="bwzAdminToken" type="password"></label><button class="primary" onclick="loadAdminOrders()">عرض الطلبات والقسائم</button><div id="adminOrdersResult"></div>`;document.getElementById("modal").style.display="flex"}
 function login(){}
 function loadTiers(){}
 function fillTier(){}
