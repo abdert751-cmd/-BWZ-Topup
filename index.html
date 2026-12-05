@@ -72,7 +72,7 @@ const productImages={
 };
 let products=JSON.parse(localStorage.bwzProducts||"null")||seed.map((x,i)=>({id:i,name:x[0],cat:x[1],icon:x[2],logo:productImages[x[0]]||"",tiers:x[3].map(t=>({name:t,price:"",qty:"",enabled:true}))}));
 let category="الكل",current=null,selected=0;
-const cats=["الكل","الألعاب","البطاقات","الاشتراكات","الاتصالات"];
+const cats=["الكل","الألعاب","البطاقات","الاشتراكات","الشحن المباشر"];
 function save(){localStorage.bwzProducts=JSON.stringify(products)}
 function setCat(c){category=c;render()}
 function render(){
@@ -91,6 +91,28 @@ function login(){if(document.getElementById("pin").value!=="1234"){alert("الر
 function loadTiers(){let p=products.find(x=>x.id==document.getElementById("ap").value);document.getElementById("at").innerHTML=p.tiers.map((t,i)=>`<option value="${i}">${t.name}</option>`).join("");document.getElementById("at").onchange=fillTier;fillTier()}
 function fillTier(){let p=products.find(x=>x.id==document.getElementById("ap").value),t=p.tiers[document.getElementById("at").value];document.getElementById("priceInput").value=t.price;document.getElementById("qtyInput").value=t.qty}
 function updateTier(){let p=products.find(x=>x.id==document.getElementById("ap").value),t=p.tiers[document.getElementById("at").value];t.price=document.getElementById("priceInput").value;t.qty=document.getElementById("qtyInput").value;save();alert("تم الحفظ على هذا الجهاز");}
+async function loadStoreProducts(){
+ try{
+  const response=await fetch("https://bwz-hexz-api.onrender.com/api/products",{cache:"no-store"});
+  if(!response.ok) throw new Error("HTTP "+response.status);
+  const payload=await response.json();
+  if(!Array.isArray(payload.products)) throw new Error("صيغة المنتجات غير متوقعة");
+  const categoryNames={"ألعاب":"الألعاب","لعبة":"الألعاب","بطاقات":"البطاقات","اشتراكات":"الاشتراكات","شحن مباشر":"الشحن المباشر"};
+  products=payload.products.map(p=>{
+   const variants=Array.isArray(p.variants)?p.variants:[];
+   const tiers=variants.length?variants.map(v=>{
+    if(typeof v==="string") return {name:v,price:p.price_lyd??"",qty:"",enabled:true};
+    return {name:v.name||v.variant_name||v.title||"الفئة",price:v.price_lyd??v.price??p.price_lyd??"",qty:"",enabled:true};
+   }):[{name:"طلب شحن",price:p.price_lyd??"",qty:"",enabled:true}];
+   const cat=categoryNames[p.category]||p.category||"أخرى";
+   return {id:p.id,name:p.name,cat,icon:cat==="الألعاب"?"🎮":cat==="البطاقات"?"💳":cat==="الاشتراكات"?"⭐":"📱",logo:productImages[p.name]||"",tiers};
+  });
+  save();
+  if(!cats.includes("أخرى")&&products.some(p=>!cats.includes(p.cat))) cats.push("أخرى");
+  render();
+ }catch(error){console.error("تعذر تحميل منتجات المتجر من الخادم:",error)}
+}
 render();
+loadStoreProducts();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script></body></html>
