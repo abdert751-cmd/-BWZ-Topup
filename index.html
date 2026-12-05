@@ -170,14 +170,16 @@ async function submitCustomerOrder(){
   const response=await fetch("https://bwz-hexz-api.onrender.com/api/orders",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
   const result=await response.json();
   if(!response.ok)throw new Error(result.error||"تعذر إرسال الطلب");
-  document.getElementById("sheet").innerHTML=`<h3>تم استلام طلبك</h3><p>رقم الطلب: <b>${esc(result.order.order_number||result.order.id)}</b></p><p>حالة الطلب: بانتظار مراجعة قسيمة التحويل.</p><p>لن يتم إرسال الشحن إلى Hexz إلا بعد تأكيد الدفع.</p><button class="primary" onclick="closeModal()">إغلاق</button>`;
+  const savedOrderNo=result.order.order_number||result.order.id;try{localStorage.setItem("bwzLastOrder",JSON.stringify({order_number:savedOrderNo,phone}));}catch(_){} document.getElementById("sheet").innerHTML=`<h3>تم استلام طلبك</h3><p>رقم الطلب: <b dir="ltr">${esc(savedOrderNo)}</b></p><p>حالة الطلب: بانتظار مراجعة قسيمة التحويل.</p><p>تقدر تتابع طلبك مباشرة بدون ما تعاود تكتب رقم الطلب.</p><button class="primary" onclick="openMyOrders('${esc(savedOrderNo)}','${esc(phone)}')">متابعة طلبي</button><button class="close" style="margin-top:10px" onclick="closeModal()">إغلاق</button>`;
  }catch(e){alert(e.message||"حدث خطأ أثناء إرسال الطلب");button.disabled=false;button.textContent="إرسال الطلب والقسيمة"}
 }
 function chooseByIndex(index){if(products[index])choose(products[index].id)}
 function closeModal(){document.getElementById("modal").style.display="none"}
 function openMyOrders(orderNo="",phoneNo=""){
- document.getElementById("sheet").innerHTML=`<h3>طلباتي</h3><p class="muted">اكتب رقم الطلب ورقم الهاتف المستخدم عند الشراء.</p><label>رقم الطلب<input id="lookupOrderNumber" value="${esc(orderNo)}"></label><label>رقم الهاتف<input id="lookupPhone" value="${esc(phoneNo)}"></label><button class="primary" onclick="lookupMyOrder()">عرض الطلب</button><div id="myOrderResult"></div>`;
+ if(!orderNo&&!phoneNo){try{const saved=JSON.parse(localStorage.getItem("bwzLastOrder")||"null");if(saved){orderNo=saved.order_number||"";phoneNo=saved.phone||"";}}catch(_){}}
+ document.getElementById("sheet").innerHTML=`<h3>طلباتي</h3>${orderNo&&phoneNo?'<p class="muted">هذا آخر طلب سجلته من هذا الجهاز.</p>':'<p class="muted">اكتب رقم الطلب ورقم الهاتف المستخدم عند الشراء.</p>'}<label>رقم الطلب<input id="lookupOrderNumber" value="${esc(orderNo)}"></label><label>رقم الهاتف<input id="lookupPhone" value="${esc(phoneNo)}"></label><button class="primary" onclick="lookupMyOrder()">عرض الطلب</button><div id="myOrderResult"></div>`;
  document.getElementById("modal").style.display="flex";
+ if(orderNo&&phoneNo)lookupMyOrder();
 }
 async function lookupMyOrder(){
  const no=document.getElementById("lookupOrderNumber").value.trim(), phone=document.getElementById("lookupPhone").value.trim(), out=document.getElementById("myOrderResult");
