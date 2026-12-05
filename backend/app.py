@@ -166,7 +166,7 @@ def create_customer_order():
             "customer_phone": str(data["customer_phone"])[:40], "product_name": str(data["product_name"])[:180],
             "variant_name": str(data.get("variant_name") or "")[:120], "quantity": quantity,
             "player_id": player_id, "player_payload": target_payload,
-            "amount_lyd": amount, "payment_method": "bank_deposit", "receipt_path": path,
+            "amount_lyd": str(amount), "payment_method": "bank_deposit", "receipt_path": path,
             "receipt_mime_type": data["receipt_mime_type"], "status": "pending_review",
             "supplier_name": "hexz", "supplier_catalog_item_id": str(data["product_id"]),
             "idempotency_key": uuid.uuid4().hex
