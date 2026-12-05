@@ -21,8 +21,18 @@ app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
 
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "")
 SUPABASE_SERVICE_ROLE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
-HEXZ_API_KEY = os.environ.get("HEXZ_API_KEY", "")
+# Hexz uses the same API base for test and live; the key selects the environment.
+HEXZ_MODE = os.environ.get("HEXZ_MODE", "test").strip().lower()
+HEXZ_TEST_API_KEY = os.environ.get("HEXZ_TEST_API_KEY", "")
+HEXZ_LIVE_API_KEY = os.environ.get("HEXZ_LIVE_API_KEY", "") or os.environ.get("HEXZ_API_KEY", "")
 HEXZ_BASE = "https://distribution.hexzrecargas.com/api/v1"
+
+def active_hexz_api_key():
+    if HEXZ_MODE == "test":
+        return HEXZ_TEST_API_KEY
+    if HEXZ_MODE == "live":
+        return HEXZ_LIVE_API_KEY
+    return ""
 ADMIN_TOKEN = os.environ.get("BWZ_ADMIN_TOKEN", "")
 BUCKET = "bwz-receipts"
 ENABLE_ORDER_SUBMISSION = os.environ.get("ENABLE_ORDER_SUBMISSION", "false").lower() == "true"
@@ -38,9 +48,10 @@ def admin_required():
     return bool(ADMIN_TOKEN) and request.headers.get("Authorization", "") == f"Bearer {ADMIN_TOKEN}"
 
 def hexz_request(method, path, payload=None, idem=None):
-    if not HEXZ_API_KEY:
-        raise RuntimeError("HEXZ_API_KEY is not configured")
-    headers = {"Authorization": f"Bearer {HEXZ_API_KEY}", "Accept": "application/json"}
+    api_key = active_hexz_api_key()
+    if not api_key:
+        raise RuntimeError(f"Hexz {HEXZ_MODE.upper()} API key is not configured")
+    headers = {"Authorization": f"Bearer {api_key}", "Accept": "application/json"}
     if payload is not None:
         headers["Content-Type"] = "application/json"
     if idem:
@@ -267,7 +278,8 @@ def approve_order(order_id):
             return jsonify(error="Missing supplier product mapping"), 409
         idem = order.get("idempotency_key") or str(uuid.uuid4())
         sb.table("orders").update({"status":"submitting", "idempotency_key":idem}).eq("id", order_id).eq("status", order["status"]).execute()
-        payload = {"items":[{"catalog_item_id":order["supplier_catalog_item_id"],"quantity":int(order["quantity"]),"target_payload":{"player_id":str(order["player_id"])}}],"note":f"BWZ order {order.get('order_number') or order_id}"}
+        # Hexz API expects product_id and target (not catalog_item_id/target_payload).
+        payload = {"items":[{"product_id":order["supplier_catalog_item_id"],"quantity":int(order["quantity"]),"target":{"player_id":str(order["player_id"])}}]}
         try:
             provider = hexz_request("POST", "/orders", payload, idem)
         except Exception:
