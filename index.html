@@ -131,7 +131,7 @@ function startCustomerOrder(){
  const target={};fields.forEach(el=>target[el.dataset.targetKey]=el.value.trim());
  window.bwzPendingTarget=target;
  const amount=Number(current.price_lyd||0);
- document.getElementById("sheet").innerHTML+=`
+ document.getElementById("sheet").insertAdjacentHTML("beforeend", `
  <section class="payment-box" style="margin-top:18px;padding:14px;border:1px solid #7775;border-radius:12px">
  <h3>بيانات التحويل المصرفي</h3>
  <p><b>المصرف:</b> مصرف شمال أفريقيا</p>
