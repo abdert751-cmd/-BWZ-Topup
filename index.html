@@ -208,8 +208,19 @@ async function loadMyOrders(list){
   return `<article style="padding:12px;border:1px solid #34536a;margin:10px 0;border-radius:12px"><b>${esc(o.product_name||"طلب متجر")}</b><p>المبلغ: ${esc(o.amount_lyd)} د.ل</p><p>الحالة: <b>${esc(states[o.status]||o.status)}</b></p><small>${esc(o.created_at||"")}</small></article>`;
  }).join("")||"ما عندكش طلبات محفوظة على هذا الجهاز حتى الآن.";
 }
+async function verifyBwzPayment(orderId, token, button){
+ if(!confirm("هل تأكدت من وصول المبلغ فعلياً إلى حساب المتجر ومطابقة القسيمة؟"))return;
+ button.disabled=true;button.textContent="جاري تأكيد الدفع...";
+ try{
+  const r=await fetch("https://bwz-hexz-api.onrender.com/api/admin/orders/"+encodeURIComponent(orderId)+"/verify-payment",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"}});
+  const d=await r.json();
+  if(!r.ok)throw new Error(d.error||"تعذر تأكيد الدفع");
+  alert("تم تأكيد سلامة التحويل. يمكنك الآن إرسال الطلب إلى Hexz.");
+  await loadAdminOrders();
+ }catch(e){alert(e.message||"حدث خطأ");button.disabled=false;button.textContent="تأكيد سلامة التحويل"}
+}
 async function approveBwzOrder(orderId, token, button){
- if(!confirm("تأكيد إرسال هذا الطلب إلى Hexz؟ لا تضغط إلا بعد التأكد من أن القسيمة صحيحة وأن مفتاح المورد تجريبي."))return;
+ if(!confirm("تأكيد إرسال الطلب إلى Hexz؟ سيتم تنفيذ الشحن لدى المورد."))return;
  button.disabled=true;button.textContent="جاري الإرسال...";
  try{
   const r=await fetch("https://bwz-hexz-api.onrender.com/api/admin/orders/"+encodeURIComponent(orderId)+"/approve",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"}});
@@ -225,11 +236,15 @@ async function loadAdminOrders(){
   const r=await fetch("https://bwz-hexz-api.onrender.com/api/admin/orders",{headers:{Authorization:"Bearer "+token}});
   const d=await r.json();if(!r.ok)throw new Error(d.error||"تعذر التحميل");
   out.innerHTML=d.orders.map(o=>{
-   const canSend=["pending_review","approved"].includes(o.status);
+   const canVerify=o.status==="pending_review";
+   const canSend=o.status==="payment_verified";
    const safeId=esc(o.id||"");
+   const verifyButton=canVerify?'<button class="primary" data-verify-payment="'+safeId+'" style="margin-top:10px">تأكيد سلامة التحويل</button>':"";
    const sendButton=canSend?'<button class="primary" data-approve-order="'+safeId+'" style="margin-top:10px">إرسال إلى Hexz (Test)</button>':"";
-   return '<article style="padding:12px;border:1px solid #34536a;margin:10px 0;border-radius:12px"><b>'+esc(o.order_number||o.id)+'</b><p>'+esc(o.product_name||"")+' — '+esc(o.amount_lyd||"")+' د.ل</p><p>'+esc(o.customer_name||"")+' · '+esc(o.customer_phone||"")+'</p><p>الحالة: '+esc(o.status||"")+'</p>'+(o.receipt_url?'<a target="_blank" rel="noopener" href="'+esc(o.receipt_url)+'">فتح قسيمة التحويل</a>':"القسيمة غير متاحة")+sendButton+'</article>';
+   const statusLabels={pending_review:"بانتظار مراجعة التحويل",payment_verified:"تم تأكيد الدفع",submitting:"جاري الإرسال إلى المورد",processing:"جاري تنفيذ الشحن",completed:"مكتمل",partially_completed:"مكتمل جزئياً",failed:"فشل",cancelled:"ملغي"};
+   return '<article style="padding:12px;border:1px solid #34536a;margin:10px 0;border-radius:12px"><b>'+esc(o.order_number||o.id)+'</b><p>'+esc(o.product_name||"")+' — '+esc(o.amount_lyd||"")+' د.ل</p><p>'+esc(o.customer_name||"")+' · '+esc(o.customer_phone||"")+'</p><p>الحالة: '+esc(statusLabels[o.status]||o.status||"")+'</p>'+(o.receipt_url?'<a target="_blank" rel="noopener" href="'+esc(o.receipt_url)+'">فتح قسيمة التحويل</a>':"القسيمة غير متاحة")+verifyButton+sendButton+'</article>';
   }).join("")||"لا توجد طلبات";
+  out.querySelectorAll("[data-verify-payment]").forEach(button=>button.addEventListener("click",()=>verifyBwzPayment(button.getAttribute("data-verify-payment"),token,button)));
   out.querySelectorAll("[data-approve-order]").forEach(button=>button.addEventListener("click",()=>approveBwzOrder(button.getAttribute("data-approve-order"),token,button)));
  }catch(e){out.textContent=e.message}
 }
