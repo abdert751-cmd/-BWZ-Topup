@@ -5,6 +5,18 @@ import requests
 from supabase import create_client
 
 app = Flask(__name__)
+
+# The storefront is hosted separately from this API on Render.
+# Allow only the production storefront origin to read public API responses.
+@app.after_request
+def add_storefront_cors(response):
+    origin = request.headers.get("Origin", "")
+    if origin == "https://bwz-topup.onrender.com":
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Vary"] = "Origin"
+        response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+        response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, Idempotency-Key"
+    return response
 app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
 
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "")
