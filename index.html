@@ -129,7 +129,39 @@ function startCustomerOrder(){
  const name=document.getElementById("bwzCustomerName"),phone=document.getElementById("bwzCustomerPhone");
  if(!name.value.trim()||!phone.value.trim()){alert("اكتب اسمك ورقم هاتفك أولاً");return}
  const target={};fields.forEach(el=>target[el.dataset.targetKey]=el.value.trim());
- alert("تم تجهيز بيانات المنتج. إتمام الدفع ورفع القسيمة سيُفعّل بعد ربط خطوة الدفع ومراجعة الطلبات.");
+ window.bwzPendingTarget=target;
+ const amount=Number(current.price_lyd||0);
+ document.getElementById("sheet").innerHTML+=`
+ <section class="payment-box" style="margin-top:18px;padding:14px;border:1px solid #7775;border-radius:12px">
+ <h3>بيانات التحويل المصرفي</h3>
+ <p><b>المصرف:</b> مصرف شمال أفريقيا</p>
+ <p><b>اسم صاحب الحساب:</b> عبدالله محمد راف الله ناهض</p>
+ <p><b>رقم الحساب:</b> <span dir="ltr">002011717674013</span></p>
+ <p><b>المبلغ المطلوب:</b> ${esc(amount.toFixed(2))} د.ل</p>
+ <label class="field-label">ارفع صورة قسيمة التحويل *
+ <input id="bwzReceipt" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" required>
+ </label>
+ <p class="muted">بعد إرسال الطلب ستتم مراجعة القسيمة يدوياً. لا يبدأ الشحن إلا بعد تأكيد وصول المبلغ.</p>
+ <button class="primary" id="bwzSubmitOrder" onclick="submitCustomerOrder()">إرسال الطلب والقسيمة</button>
+ </section>`;
+ document.getElementById("sheet").scrollTop=document.getElementById("sheet").scrollHeight;
+}
+async function submitCustomerOrder(){
+ if(!current)return;
+ const file=document.getElementById("bwzReceipt")?.files?.[0];
+ if(!file){alert("ارفع صورة قسيمة التحويل أولاً");return}
+ if(file.size>4*1024*1024){alert("حجم القسيمة يجب أن يكون أقل من 4 ميغابايت");return}
+ const name=document.getElementById("bwzCustomerName")?.value.trim();
+ const phone=document.getElementById("bwzCustomerPhone")?.value.trim();
+ const button=document.getElementById("bwzSubmitOrder");button.disabled=true;button.textContent="جاري إرسال الطلب...";
+ try{
+  const base64=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(",")[1]);r.onerror=reject;r.readAsDataURL(file)});
+  const payload={customer_name:name,customer_phone:phone,product_id:current.id,product_name:current.name,quantity:1,amount_lyd:current.price_lyd,player_payload:window.bwzPendingTarget||{},receipt_base64:base64,receipt_mime_type:file.type};
+  const response=await fetch("https://bwz-hexz-api.onrender.com/api/orders",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+  const result=await response.json();
+  if(!response.ok)throw new Error(result.error||"تعذر إرسال الطلب");
+  document.getElementById("sheet").innerHTML=`<h3>تم استلام طلبك</h3><p>رقم الطلب: <b>${esc(result.order.order_number||result.order.id)}</b></p><p>حالة الطلب: بانتظار مراجعة قسيمة التحويل.</p><p>لن يتم إرسال الشحن إلى Hexz إلا بعد تأكيد الدفع.</p><button class="primary" onclick="closeModal()">إغلاق</button>`;
+ }catch(e){alert(e.message||"حدث خطأ أثناء إرسال الطلب");button.disabled=false;button.textContent="إرسال الطلب والقسيمة"}
 }
 function chooseByIndex(index){if(products[index])choose(products[index].id)}
 function closeModal(){document.getElementById("modal").style.display="none"}
