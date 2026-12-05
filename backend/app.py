@@ -45,6 +45,23 @@ def hexz_request(method, path, payload=None, idem=None):
 def health():
     return jsonify(status="ok", service="bwz-hexz-backend")
 
+@app.get("/api/products")
+def store_products():
+    """Public store catalog from Supabase; prices are server-owned."""
+    missing = require_config()
+    if missing:
+        return missing
+    try:
+        result = (sb.table("products")
+                  .select("id,name,description,category,price_lyd,variants")
+                  .order("category")
+                  .order("name")
+                  .execute())
+        return jsonify(products=result.data or [])
+    except Exception:
+        app.logger.exception("store products request failed")
+        return jsonify(error="Could not load store products"), 502
+
 @app.get("/api/catalog")
 def catalog():
     if not HEXZ_API_KEY:
