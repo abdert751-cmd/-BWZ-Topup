@@ -91,7 +91,10 @@ function render(){
   return aliases.some(term=>hay.includes(norm(term)));
  });
  heading.textContent=category==="الكل"?"كتالوج Hexz بالكامل":category;
- grid.innerHTML=arr.map(p=>`<article class="item"><div class="art"><span class="wordmark">HEXZ</span></div><b>${esc(p.name)}</b><small>${esc(p.region||"كل المناطق")} · ${esc(p.section||p.type||p.family||"منتج Hexz")}</small><strong>${p.price_lyd!==null&&p.price_lyd!==""?esc(p.price_lyd)+" د.ل":"السعر غير متاح"}</strong><small>سعر المورد: ${esc(p.price||"—")} USD</small><small>${p.in_stock===false?"غير متوفر حالياً":"متاح حسب مخزون المورد"}</small><button onclick="choose('${esc(p.id)}')" ${p.in_stock===false?'disabled':''}>اختيار المنتج</button></article>`).join("")||'<p>ما فيش نتائج مطابقة.</p>';
+ // Render a bounded first page to keep large supplier catalogs responsive on mobile.
+ const visible=arr.slice(0,60);
+ grid.innerHTML=visible.map(p=>`<article class="item"><div class="art"><span class="wordmark">HEXZ</span></div><b>${esc(p.name)}</b><small>${esc(p.region||"كل المناطق")} · ${esc(p.section||p.type||p.family||"منتج Hexz")}</small><strong>${p.price_lyd!==null&&p.price_lyd!==""?esc(p.price_lyd)+" د.ل":"السعر غير متاح"}</strong><small>سعر المورد: ${esc(p.price||"—")} USD</small><small>${p.in_stock===false?"غير متوفر حالياً":"متاح حسب مخزون المورد"}</small><button onclick="choose('${esc(p.id)}')" ${p.in_stock===false?'disabled':''}>اختيار المنتج</button></article>`).join("")||'<p>ما فيش نتائج مطابقة.</p>';
+ if(arr.length>visible.length) grid.insertAdjacentHTML("beforeend",'<p class="muted" style="grid-column:1/-1;text-align:center">نعرض أول '+visible.length+' منتج من أصل '+arr.length+'. استخدم البحث لتحديد المنتج.</p>');
 }
 function choose(id){
  current=products.find(p=>String(p.id)===String(id));if(!current)return;
