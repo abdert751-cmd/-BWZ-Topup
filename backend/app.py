@@ -177,6 +177,51 @@ def create_customer_order():
         app.logger.exception("customer order creation failed")
         return jsonify(error="Could not create order; contact store support"), 500
 
+@app.get("/api/orders/lookup")
+def lookup_customer_order():
+    missing = require_config()
+    if missing: return missing
+    order_number = (request.args.get("order_number") or "").strip()[:40]
+    phone = (request.args.get("phone") or "").strip()[:40]
+    if not order_number or not phone:
+        return jsonify(error="اكتب رقم الطلب ورقم الهاتف"), 400
+    try:
+        result = (sb.table("orders")
+                  .select("order_number,customer_name,customer_phone,product_name,variant_name,quantity,amount_lyd,status,admin_note,created_at,supplier_status")
+                  .eq("order_number", order_number).eq("customer_phone", phone).limit(1).execute())
+        if not result.data:
+            return jsonify(error="لم نجد طلباً مطابقاً لرقم الطلب والهاتف"), 404
+        return jsonify(order=result.data[0]), 200
+    except Exception:
+        app.logger.exception("customer order lookup failed")
+        return jsonify(error="تعذر جلب حالة الطلب"), 500
+
+@app.get("/api/admin/orders")
+def admin_list_orders():
+    if not admin_required():
+        return jsonify(error="رمز الإدارة غير صحيح أو غير مضبوط على الخادم"), 401
+    missing = require_config()
+    if missing: return missing
+    try:
+        result = (sb.table("orders").select("*")
+                  .order("created_at", desc=True).limit(100).execute())
+        orders = []
+        for row in (result.data or []):
+            item = dict(row)
+            path = item.get("receipt_path")
+            if path:
+                try:
+                    signed = sb.storage.from_(BUCKET).create_signed_url(path, 3600)
+                    item["receipt_url"] = signed.get("signedURL") or signed.get("signedUrl")
+                except Exception:
+                    app.logger.exception("receipt signed URL creation failed")
+                    item["receipt_url"] = None
+            orders.append(item)
+        return jsonify(orders=orders), 200
+    except Exception:
+        app.logger.exception("admin order list failed")
+        return jsonify(error="تعذر تحميل الطلبات"), 500
+
 @app.post("/api/admin/orders/<order_id>/approve")
 def approve_order(order_id):
     if not ENABLE_ORDER_SUBMISSION:
